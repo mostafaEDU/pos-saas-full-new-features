@@ -1,0 +1,564 @@
+// pos-saas Prisma Schema
+// Single database, row-level isolation via businessId on every tenant-scoped table.
+// All amounts are stored in AFN as whole integers (no decimals).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum Plan {
+  STARTER
+  PRO
+  ENTERPRISE
+}
+
+enum LicenseStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+  EXPIRED
+}
+
+enum UserRole {
+  CASHIER
+  MANAGER
+  SUPER_ADMIN
+}
+
+enum SyncStatus {
+  PENDING
+  SYNCED
+  FAILED
+}
+
+enum SaleStatus {
+  COMPLETED
+  REFUNDED
+  HELD
+}
+
+enum PaymentMethod {
+  CASH
+  // MOBILE_WALLET  -- future module
+}
+
+enum DeliveryStatus {
+  PENDING
+  DISPATCHED
+  DELIVERED
+  FAILED
+}
+
+enum LogLevel {
+  INFO
+  WARN
+  ERROR
+}
+
+enum LogEvent {
+  SALE_CREATED
+  SALE_REFUNDED
+  SYNC_SUCCESS
+  SYNC_FAILED
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  PIN_RESET
+  LICENSE_VALIDATED
+  LICENSE_EXPIRED
+  INVENTORY_ADJUSTED
+  DEBT_PAYMENT
+  APP_ERROR
+}
+
+enum InventoryMovementType {
+  SALE          // stock reduced by sale
+  REFUND        // stock restored by refund
+  ADJUSTMENT    // manual correction by manager
+  INITIAL       // first stock entry
+}
+
+enum DebtEventType {
+  CHARGE        // debt added (sale on credit)
+  PAYMENT       // partial or full payment received
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// COMPANY LAYER  (your internal operations)
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Your internal admin users (SUPER_ADMIN role only)
+model AdminUser {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  auditLogs AuditLog[]
+
+  @@map("admin_users")
+}
+
+// A registered client business
+model Business {
+  id          String   @id @default(uuid())
+  publicId    String   @unique // BUS-000001 — shown to clients
+  name        String
+  contactName String
+  contactPhone String
+  address     String?
+  notes       String?  @db.Text
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  license     License?
+  branches    Branch[]
+  users       User[]
+  products    Product[]
+  categories  Category[]
+  suppliers   Supplier[]
+  customers   Customer[]
+  promotions  Promotion[]
+  auditLogs   AuditLog[]
+  appLogs     AppLog[]
+
+  @@map("businesses")
+}
+
+// One license per business
+model License {
+  id         String        @id @default(uuid())
+  publicId   String        @unique // LIC-XXXXXXXX — the activation key given to client
+  businessId String        @unique
+  plan       Plan          @default(STARTER)
+  status     LicenseStatus @default(ACTIVE)
+
+  // Plan capability overrides (null = use plan defaults)
+  maxBranches  Int?
+  maxUsers     Int?
+  maxDevices   Int?
+
+  // Feature flag overrides (null = use plan defaults)
+  deliveryEnabled          Boolean?
+  shiftReportsEnabled      Boolean?
+  promotionsEnabled        Boolean?
+  advancedReportsEnabled   Boolean?
+  branchManagementEnabled  Boolean?
+
+  activatedAt DateTime?
+  expiresAt   DateTime?   // null = no expiry
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  business Business  @relation(fields: [businessId], references: [id])
+  devices  Device[]
+  tokens   LicenseToken[]
+
+  @@map("licenses")
+}
+
+// Tracks issued license JWT tokens (for revocation)
+model LicenseToken {
+  id         String   @id @default(uuid())
+  licenseId  String
+  deviceId   String
+  issuedAt   DateTime @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+
+  license License @relation(fields: [licenseId], references: [id])
+  device  Device  @relation(fields: [deviceId], references: [id])
+
+  @@index([licenseId])
+  @@index([deviceId])
+  @@map("license_tokens")
+}
+
+// Registered devices per license
+model Device {
+  id          String    @id @default(uuid())
+  publicId    String    @unique // DEV-XXXXXXXX
+  licenseId   String
+  hardwareId  String    // fingerprint generated on first install
+  label       String?   // e.g. "Front Desk Tablet", "Manager PC"
+  platform    String    // "android" | "windows"
+  appVersion  String?
+  lastSeenAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  license       License        @relation(fields: [licenseId], references: [id])
+  licenseTokens LicenseToken[]
+  appLogs       AppLog[]
+  pinResets     PinReset[]
+
+  @@index([licenseId])
+  @@map("devices")
+}
+
+// Audit log — every admin panel action is recorded
+model AuditLog {
+  id          String   @id @default(uuid())
+  adminUserId String?  // null if action was automated
+  businessId  String?  // null if not business-specific
+  action      String   // e.g. "LICENSE_REVOKED", "PIN_RESET_ISSUED"
+  detail      String?  @db.Text
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  adminUser AdminUser? @relation(fields: [adminUserId], references: [id])
+  business  Business?  @relation(fields: [businessId], references: [id])
+
+  @@index([adminUserId])
+  @@index([businessId])
+  @@map("audit_logs")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BUSINESS LAYER  (tenant data — always filtered by businessId)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Branch {
+  id         String   @id @default(uuid())
+  businessId String
+  name       String
+  address    String?
+  phone      String?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business           Business            @relation(fields: [businessId], references: [id])
+  users              User[]
+  sales              Sale[]
+  inventoryMovements InventoryMovement[]
+  appLogs            AppLog[]
+  sessions           ShiftSession[]
+
+  @@index([businessId])
+  @@map("branches")
+}
+
+// Business users (cashiers and managers — NOT admin panel users)
+model User {
+  id           String   @id @default(uuid())
+  businessId   String
+  branchId     String?  // null = access to all branches (manager)
+  name         String
+  role         UserRole @default(CASHIER)
+  pinHash      String   // bcrypt hash — never stored plaintext
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  business  Business   @relation(fields: [businessId], references: [id])
+  branch    Branch?    @relation(fields: [branchId], references: [id])
+  sales     Sale[]
+  sessions  ShiftSession[]
+  pinResets PinReset[]
+
+  @@index([businessId])
+  @@index([branchId])
+  @@map("users")
+}
+
+// PIN reset codes — generated by admin panel, validated offline on device
+model PinReset {
+  id         String    @id @default(uuid())
+  userId     String
+  deviceId   String
+  resetCode  String    // one-time code, hashed
+  usedAt     DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+
+  user   User   @relation(fields: [userId], references: [id])
+  device Device @relation(fields: [deviceId], references: [id])
+
+  @@index([userId])
+  @@map("pin_resets")
+}
+
+model Category {
+  id         String   @id @default(uuid())
+  businessId String
+  name       String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business Business  @relation(fields: [businessId], references: [id])
+  products Product[]
+
+  @@index([businessId])
+  @@map("categories")
+}
+
+model Supplier {
+  id            String   @id @default(uuid())
+  businessId    String
+  name          String
+  address       String?
+  contactPerson String?
+  contactPhone  String?
+  notes         String?  @db.Text
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  business Business  @relation(fields: [businessId], references: [id])
+  products Product[]
+
+  @@index([businessId])
+  @@map("suppliers")
+}
+
+model Product {
+  id          String   @id @default(uuid())
+  businessId  String
+  categoryId  String?
+  supplierId  String?
+  name        String
+  barcode     String?
+  // All prices in AFN as whole integers
+  shelfPrice  Int      // price shown on shelf — tax already included
+  costPrice   Int?     // purchase cost — for margin reports
+  stockQty    Int      @default(0)
+  lowStockAt  Int?     // alert threshold
+  expiryDate  DateTime?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  business           Business            @relation(fields: [businessId], references: [id])
+  category           Category?           @relation(fields: [categoryId], references: [id])
+  supplier           Supplier?           @relation(fields: [supplierId], references: [id])
+  saleItems          SaleItem[]
+  inventoryMovements InventoryMovement[]
+
+  @@index([businessId])
+  @@index([barcode])
+  @@map("products")
+}
+
+// Stock changes are always recorded as events — never raw overwrites
+model InventoryMovement {
+  id         String                @id @default(uuid())
+  businessId String
+  productId  String
+  branchId   String
+  type       InventoryMovementType
+  delta      Int                   // positive = stock in, negative = stock out
+  note       String?
+  saleId     String?               // linked if triggered by a sale
+  createdAt  DateTime              @default(now())
+
+  // Sync fields
+  deviceId   String?
+  syncStatus SyncStatus @default(PENDING)
+  syncedAt   DateTime?
+
+  business Business @relation(fields: [businessId], references: [id])
+  product  Product  @relation(fields: [productId], references: [id])
+  branch   Branch   @relation(fields: [branchId], references: [id])
+
+  @@index([businessId])
+  @@index([productId])
+  @@map("inventory_movements")
+}
+
+model Customer {
+  id          String   @id @default(uuid())
+  businessId  String
+  name        String
+  phone       String?
+  address     String?
+  notes       String?  @db.Text
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  business   Business    @relation(fields: [businessId], references: [id])
+  sales      Sale[]
+  debtEvents DebtEvent[]
+
+  @@index([businessId])
+  @@map("customers")
+}
+
+// Debt balance is always derived from events — never stored as a raw balance
+model DebtEvent {
+  id         String        @id @default(uuid())
+  businessId String
+  customerId String
+  saleId     String?       // linked if this debt was created by a sale
+  type       DebtEventType
+  amount     Int           // AFN whole integer
+  note       String?
+  createdAt  DateTime      @default(now())
+
+  // Sync fields
+  deviceId   String?
+  syncStatus SyncStatus @default(PENDING)
+  syncedAt   DateTime?
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@index([businessId])
+  @@index([customerId])
+  @@map("debt_events")
+}
+
+// ─── Sales ────────────────────────────────────────────────────────────────────
+
+model Sale {
+  id            String        @id @default(uuid())
+  businessId    String
+  branchId      String
+  userId        String        // cashier who processed the sale
+  customerId    String?       // null = walk-in customer
+  sessionId     String?       // linked shift session (Pro+)
+  status        SaleStatus    @default(COMPLETED)
+  paymentMethod PaymentMethod @default(CASH)
+  subtotal      Int           // AFN — sum of items before discount
+  discountAmount Int          @default(0)
+  total         Int           // AFN — final amount paid
+  note          String?
+  createdAt     DateTime      @default(now())
+
+  // Sync fields
+  deviceId   String?
+  syncStatus SyncStatus @default(PENDING)
+  syncedAt   DateTime?
+
+  business  Business   @relation(fields: [businessId], references: [id])
+  branch    Branch     @relation(fields: [branchId], references: [id])
+  user      User       @relation(fields: [userId], references: [id])
+  customer  Customer?  @relation(fields: [customerId], references: [id])
+  session   ShiftSession? @relation(fields: [sessionId], references: [id])
+  items     SaleItem[]
+  delivery  Delivery?
+
+  @@index([businessId])
+  @@index([branchId])
+  @@index([createdAt])
+  @@map("sales")
+}
+
+model SaleItem {
+  id         String @id @default(uuid())
+  saleId     String
+  productId  String
+  productName String // snapshot at time of sale — product name may change later
+  unitPrice  Int    // AFN — shelf price at time of sale
+  quantity   Int
+  discount   Int    @default(0) // per-item discount in AFN
+  total      Int    // (unitPrice - discount) * quantity
+
+  sale    Sale    @relation(fields: [saleId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([saleId])
+  @@map("sale_items")
+}
+
+// ─── Delivery (Pro / Enterprise only) ────────────────────────────────────────
+
+model Delivery {
+  id             String         @id @default(uuid())
+  saleId         String         @unique
+  customerName   String
+  phone          String
+  address        String
+  deliveryFee    Int            // AFN
+  status         DeliveryStatus @default(PENDING)
+  note           String?
+  dispatchedAt   DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  sale Sale @relation(fields: [saleId], references: [id])
+
+  @@map("deliveries")
+}
+
+// ─── Promotions (Pro / Enterprise only) ──────────────────────────────────────
+
+model Promotion {
+  id          String   @id @default(uuid())
+  businessId  String
+  name        String
+  // Discount is either a fixed AFN amount or a percentage
+  discountAmt Int?     // fixed AFN discount
+  discountPct Int?     // percentage 1–100
+  isActive    Boolean  @default(true)
+  startsAt    DateTime?
+  endsAt      DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id])
+
+  @@index([businessId])
+  @@map("promotions")
+}
+
+// ─── Shift Sessions (Pro / Enterprise only) ───────────────────────────────────
+// A session = period between two PIN logins. No manual handover needed.
+
+model ShiftSession {
+  id            String    @id @default(uuid())
+  businessId    String
+  branchId      String
+  userId        String
+  openingCash   Int       // AFN — cash in drawer at session start
+  closingCash   Int?      // AFN — cash at session end (null = still open)
+  startedAt     DateTime  @default(now())
+  endedAt       DateTime?
+
+  branch Branch @relation(fields: [branchId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+  sales  Sale[]
+
+  @@index([businessId])
+  @@index([branchId])
+  @@map("shift_sessions")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OBSERVABILITY  (all plans)
+// ─────────────────────────────────────────────────────────────────────────────
+
+// App logs — written locally on device, synced to backend
+model AppLog {
+  id         String    @id @default(uuid())
+  businessId String
+  branchId   String?
+  deviceId   String?
+  level      LogLevel
+  event      LogEvent
+  detail     String?   @db.Text
+  createdAt  DateTime  // device timestamp — NOT server time
+  syncedAt   DateTime  @default(now()) // when it arrived at the server
+
+  business Business @relation(fields: [businessId], references: [id])
+  branch   Branch?  @relation(fields: [branchId], references: [id])
+  device   Device?  @relation(fields: [deviceId], references: [id])
+
+  @@index([businessId])
+  @@index([deviceId])
+  @@index([createdAt])
+  @@map("app_logs")
+}
