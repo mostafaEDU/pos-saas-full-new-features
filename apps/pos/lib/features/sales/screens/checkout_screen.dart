@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/display/customer_display_window_service.dart';
 import '../../../shared/theme/app_theme.dart';
+import '../../../shared/widgets/product_thumbnail.dart';
 import '../../../core/auth/secure_storage_service.dart';
 import '../services/sales_service.dart';
 import '../services/receipt_service.dart';
@@ -23,6 +28,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final _searchFocus  = FocusNode();
   List<Product> _searchResults = [];
   bool _searching = false;
+  Timer? _searchDebounce;
+  DateTime? _lastKeyTime;
+
+  bool get _dualDisplaySupported =>
+      CustomerDisplayWindowService.instance.isSupported;
 
   // Customer selection — null means walk-in
   Customer? _selectedCustomer;
@@ -35,14 +45,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   int get _total        => (_subtotal - _itemDiscounts - _orderDiscount).clamp(0, 999999999);
 
   @override
-  void initState() {
-    super.initState();
-    _searchCtrl.addListener(_onSearchChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _searchFocus.requestFocus());
-  }
-
-  @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtrl.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -50,12 +54,71 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   // ── Product search ────────────────────────────────────────────────────────
 
-  void _onSearchChanged() async {
+  void _onSearchChanged() {
+    _searchDebounce?.cancel();
     final q = _searchCtrl.text.trim();
-    if (q.isEmpty) { setState(() => _searchResults = []); return; }
+    if (q.isEmpty) {
+      setState(() => _searchResults = []);
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 200), () => _runSearch(q));
+  }
+
+  Future<void> _runSearch(String q) async {
     setState(() => _searching = true);
     final results = await InventoryService.instance.searchProducts(q);
-    if (mounted) setState(() { _searchResults = results; _searching = false; });
+    if (!mounted) return;
+    setState(() { _searchResults = results; _searching = false; });
+  }
+
+  /// Handle USB barcode scanner (rapid digits + Enter) or manual Enter.
+  Future<void> _submitSearch() async {
+    final q = _searchCtrl.text.trim();
+    if (q.isEmpty) return;
+
+    final byBarcode = await InventoryService.instance.getByBarcode(q);
+    if (byBarcode != null) {
+      _addToCart(byBarcode);
+      return;
+    }
+
+    final results = await InventoryService.instance.searchProducts(q);
+    if (!mounted) return;
+
+    if (results.length == 1) {
+      _addToCart(results.first);
+      return;
+    }
+
+    setState(() { _searchResults = results; _searching = false; });
+    if (results.isEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('No product found for "$q"'),
+        duration: const Duration(seconds: 2),
+      ));
+    }
+  }
+
+  KeyEventResult _handleSearchKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    final now = DateTime.now();
+    final isRapid = _lastKeyTime != null &&
+        now.difference(_lastKeyTime!).inMilliseconds < 50;
+    _lastKeyTime = now;
+
+    if (event.logicalKey == LogicalKeyboardKey.enter) {
+      _submitSearch();
+      return KeyEventResult.handled;
+    }
+
+    // Scanner wedges type digits very fast — defer search until Enter.
+    if (isRapid && event.character != null &&
+        RegExp(r'[0-9]').hasMatch(event.character!)) {
+      return KeyEventResult.ignored;
+    }
+
+    return KeyEventResult.ignored;
   }
 
   void _addToCart(Product product) {
@@ -227,15 +290,34 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     });
   }
 
-  /// Open the customer-facing display in a separate window.
-  void _openCustomerDisplay() {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => const CustomerDisplayScreen(),
-      fullscreenDialog: true,
-    ));
+  Future<void> _openCustomerDisplay() async {
+    if (_dualDisplaySupported) {
+      await CustomerDisplayWindowService.instance.ensureOpen();
+      _updateDisplay();
+    } else if (Platform.isAndroid || Platform.isIOS) {
+      // Tablets use a single screen — no separate customer monitor.
+      return;
+    } else if (mounted) {
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => const CustomerDisplayScreen(),
+        fullscreenDialog: true,
+      ));
+    }
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
+
+  @override
+  void initState() {
+    super.initState();
+    _searchCtrl.addListener(_onSearchChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _searchFocus.requestFocus();
+      if (_dualDisplaySupported) {
+        CustomerDisplayWindowService.instance.ensureOpen();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -266,19 +348,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   width: 320,
                   child: Focus(
                     autofocus: true,
-                    onKeyEvent: (_, event) {
-                      if (event is KeyDownEvent &&
-                          event.logicalKey == LogicalKeyboardKey.enter) {
-                        final val = _searchCtrl.text.trim();
-                        if (val.isNotEmpty) {
-                          InventoryService.instance.getByBarcode(val).then((p) {
-                            if (p != null && mounted) _addToCart(p);
-                          });
-                        }
-                        return KeyEventResult.handled;
-                      }
-                      return KeyEventResult.ignored;
-                    },
+                    onKeyEvent: _handleSearchKey,
                     child: TextField(
                       controller:  _searchCtrl,
                       focusNode:   _searchFocus,
@@ -290,14 +360,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Tooltip(
-                  message: 'Open customer display window',
-                  child: IconButton(
-                    icon: const Icon(Icons.tv_outlined, size: 20),
-                    onPressed: _openCustomerDisplay,
+                if (_dualDisplaySupported) ...[
+                  const SizedBox(width: 8),
+                  Tooltip(
+                    message: 'Open customer display on second monitor',
+                    child: IconButton(
+                      icon: const Icon(Icons.tv_outlined, size: 20),
+                      onPressed: _openCustomerDisplay,
+                    ),
                   ),
-                ),
+                ],
                 IconButton(
                   icon: const Icon(Icons.logout, size: 20),
                   tooltip: 'Lock screen',
@@ -623,7 +695,7 @@ class _ProductGrid extends StatelessWidget {
     return GridView.builder(
       padding: const EdgeInsets.all(16),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 200, childAspectRatio: 1.3,
+        maxCrossAxisExtent: 200, childAspectRatio: 1.15,
         crossAxisSpacing: 10, mainAxisSpacing: 10,
       ),
       itemCount: products.length,
@@ -648,9 +720,24 @@ class _ProductGrid extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(p.name,
-                    style: AppText.body.copyWith(fontWeight: FontWeight.w600),
-                    maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Row(children: [
+                    ProductThumbnail(
+                      imageLocalPath: p.imageLocalPath,
+                      imageUrl:       p.imageUrl,
+                      name:           p.name,
+                      size:           40,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(p.name,
+                        style: AppText.body.copyWith(fontWeight: FontWeight.w600),
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                    ),
+                  ]),
+                  if (p.barcode != null)
+                    Text(p.barcode!,
+                      style: AppText.small.copyWith(fontFamily: 'monospace'),
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
                   Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(formatAFN(p.shelfPrice),
                       style: AppText.body.copyWith(

@@ -189,6 +189,7 @@ class _ActivationScreenState extends State<ActivationScreen> {
         'supplier_id':  prod['supplierId'],
         'name':         prod['name'],
         'barcode':      prod['barcode'],
+        'image_url':    prod['imageUrl'],
         'shelf_price':  prod['shelfPrice'],
         'cost_price':   prod['costPrice'],
         'stock_qty':    prod['stockQty'],

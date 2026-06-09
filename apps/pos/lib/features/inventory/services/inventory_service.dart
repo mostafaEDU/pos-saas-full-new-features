@@ -18,6 +18,8 @@ class Product {
   final bool isActive;
   final String? categoryName;
   final String? supplierName;
+  final String? imageUrl;
+  final String? imageLocalPath;
 
   const Product({
     required this.id,
@@ -34,6 +36,8 @@ class Product {
     required this.isActive,
     this.categoryName,
     this.supplierName,
+    this.imageUrl,
+    this.imageLocalPath,
   });
 
   bool get isLowStock => lowStockAt != null && stockQty <= lowStockAt!;
@@ -56,6 +60,8 @@ class Product {
     isActive:     (m['is_active'] as int) == 1,
     categoryName: m['category_name'] as String?,
     supplierName: m['supplier_name'] as String?,
+    imageUrl:       m['image_url'] as String?,
+    imageLocalPath: m['image_local_path'] as String?,
   );
 }
 
@@ -71,19 +77,31 @@ class InventoryService {
   // ── Products ───────────────────────────────────────────────────────────────
 
   Future<List<Product>> searchProducts(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return [];
+
+    final like = '%$q%';
     final rows = await _db.rawQuery('''
       SELECT p.*, c.name AS category_name, s.name AS supplier_name
       FROM products p
       LEFT JOIN categories c ON c.id = p.category_id
       LEFT JOIN suppliers s  ON s.id = p.supplier_id
       WHERE p.is_active = 1
-        AND (p.name LIKE ? OR p.barcode = ?)
-      ORDER BY p.name ASC
+        AND (p.name LIKE ? OR p.barcode LIKE ? OR p.barcode = ?)
+      ORDER BY
+        CASE
+          WHEN p.barcode = ? THEN 0
+          WHEN p.barcode LIKE ? THEN 1
+          WHEN p.name LIKE ? THEN 2
+          ELSE 3
+        END,
+        p.name ASC
       LIMIT 50
-    ''', ['%$query%', query]);
+    ''', [like, like, q, q, '$q%', like]);
     return rows.map(Product.fromMap).toList();
   }
 
+  /// Exact barcode lookup — used by USB scanner wedge (types barcode + Enter).
   Future<Product?> getByBarcode(String barcode) async {
     final rows = await _db.rawQuery('''
       SELECT p.*, c.name AS category_name, s.name AS supplier_name
@@ -124,7 +142,7 @@ class InventoryService {
     return rows.map(Product.fromMap).toList();
   }
 
-  Future<void> createProduct({
+  Future<String> createProduct({
     required String name,
     required int shelfPrice,
     String? barcode,
@@ -175,6 +193,8 @@ class InventoryService {
         });
       }
     });
+
+    return id;
   }
 
   Future<void> adjustStock({

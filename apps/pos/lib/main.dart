@@ -1,15 +1,27 @@
 import 'package:flutter/material.dart';
 
+import 'core/display/customer_display_window_service.dart';
 import 'core/license/license_service.dart';
 import 'core/network/network_service.dart';
 import 'core/sync/sync_service.dart';
 import 'shared/theme/app_theme.dart';
 import 'features/sales/screens/pin_login_screen.dart';
 import 'features/sales/screens/activation_screen.dart';
+import 'features/sales/screens/customer_display_screen.dart';
 import 'app_shell.dart';
 
-void main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Dedicated customer-facing window on Windows (second monitor)
+  if (CustomerDisplayWindowService.isCustomerDisplayWindow(args)) {
+    runApp(const MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: CustomerDisplayScreen(),
+    ));
+    return;
+  }
+
   NetworkService.instance.init();
   runApp(const POSApp());
 }

@@ -1,4 +1,8 @@
+import 'dart:convert';
+
+import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
+import '../../../core/display/customer_display_window_service.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../services/sales_service.dart';
 
@@ -38,11 +42,13 @@ class CustomerDisplayNotifier extends ChangeNotifier {
   void update(CustomerDisplayState newState) {
     _state = newState;
     notifyListeners();
+    _broadcast();
   }
 
   void clear() {
     _state = CustomerDisplayState.empty;
     notifyListeners();
+    _broadcast();
   }
 
   void showComplete(int total) {
@@ -54,6 +60,7 @@ class CustomerDisplayNotifier extends ChangeNotifier {
       saleComplete: true,
     );
     notifyListeners();
+    _broadcast();
 
     // Auto-clear after 4 seconds
     Future.delayed(const Duration(seconds: 4), () {
@@ -65,7 +72,48 @@ class CustomerDisplayNotifier extends ChangeNotifier {
         saleComplete: false,
       );
       notifyListeners();
+      _broadcast();
     });
+  }
+
+  void applyRemote(Map<String, dynamic> json) {
+    final items = (json['items'] as List<dynamic>? ?? []).map((i) {
+      final m = i as Map<String, dynamic>;
+      return CartItem(
+        productId:   m['productId'] as String,
+        productName: m['productName'] as String,
+        unitPrice:   m['unitPrice'] as int,
+        quantity:    m['quantity'] as int,
+        discount:    m['discount'] as int? ?? 0,
+      );
+    }).toList();
+
+    _state = CustomerDisplayState(
+      items:        items,
+      total:        json['total'] as int? ?? 0,
+      discount:     json['discount'] as int? ?? 0,
+      businessName: json['businessName'] as String? ?? 'POS SaaS',
+      saleComplete: json['saleComplete'] as bool? ?? false,
+    );
+    notifyListeners();
+  }
+
+  Map<String, dynamic> toJson() => {
+    'items': _state.items.map((i) => {
+      'productId':   i.productId,
+      'productName': i.productName,
+      'unitPrice':   i.unitPrice,
+      'quantity':    i.quantity,
+      'discount':    i.discount,
+    }).toList(),
+    'total':        _state.total,
+    'discount':     _state.discount,
+    'businessName': _state.businessName,
+    'saleComplete': _state.saleComplete,
+  };
+
+  void _broadcast() {
+    CustomerDisplayWindowService.instance.broadcastState(toJson());
   }
 }
 
@@ -81,6 +129,17 @@ class _CustomerDisplayScreenState extends State<CustomerDisplayScreen> {
   void initState() {
     super.initState();
     CustomerDisplayNotifier.instance.addListener(_onUpdate);
+    DesktopMultiWindow.setMethodHandler((call, fromWindowId) async {
+      if (call.method == 'update_display') {
+        final raw = call.arguments as String?;
+        if (raw != null) {
+          CustomerDisplayNotifier.instance.applyRemote(
+            jsonDecode(raw) as Map<String, dynamic>,
+          );
+        }
+      }
+      return null;
+    });
   }
 
   @override

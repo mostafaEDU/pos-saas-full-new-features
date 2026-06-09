@@ -8,6 +8,7 @@ import 'features/inventory/screens/inventory_screen.dart';
 import 'features/customers/screens/customers_screen.dart';
 import 'features/sales/screens/sales_history_screen.dart';
 import 'features/reports/screens/reports_screen.dart';
+import 'features/sales/screens/change_pin_screen.dart';
 
 class _NavItem {
   final IconData icon;
@@ -117,6 +118,13 @@ class _AppShellState extends State<AppShell> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                IconButton(
+                  icon: const Icon(Icons.pin_outlined, color: Color(0xFF8093F8), size: 20),
+                  tooltip: 'Change PIN',
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const ChangePinScreen()),
+                  ),
+                ),
                 IconButton(
                   icon: const Icon(Icons.lock_outline, color: Color(0xFF8093F8), size: 20),
                   tooltip: 'Lock screen',

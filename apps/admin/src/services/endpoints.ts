@@ -179,6 +179,95 @@ export async function labelDevice(deviceId: string, label: string): Promise<void
 
 // ─── Logs ─────────────────────────────────────────────────────────────────────
 
+// ─── Users ────────────────────────────────────────────────────────────────────
+
+export interface StaffUser {
+  id: string
+  name: string
+  role: 'CASHIER' | 'MANAGER'
+  branchId: string | null
+  isActive: boolean
+  createdAt: string
+  branch?: { name: string } | null
+}
+
+export async function fetchUsers(businessId: string, branchId?: string): Promise<StaffUser[]> {
+  const { data } = await api.get('/users', { params: { businessId, branchId } })
+  return data.data
+}
+
+export async function createUser(payload: {
+  businessId: string
+  branchId?: string
+  name: string
+  role: 'CASHIER' | 'MANAGER'
+  pin: string
+}): Promise<StaffUser> {
+  const { data } = await api.post('/users', payload)
+  return data.data
+}
+
+export async function updateUser(userId: string, payload: Partial<{
+  name: string
+  role: 'CASHIER' | 'MANAGER'
+  branchId: string | null
+  isActive: boolean
+}>): Promise<StaffUser> {
+  const { data } = await api.patch(`/users/${userId}`, payload)
+  return data.data
+}
+
+export async function setUserPin(userId: string, pin: string): Promise<void> {
+  await api.post(`/users/${userId}/set-pin`, { pin })
+}
+
+export async function deactivateUser(userId: string): Promise<void> {
+  await api.post(`/users/${userId}/deactivate`)
+}
+
+// ─── Branches ─────────────────────────────────────────────────────────────────
+
+export interface Branch {
+  id: string
+  businessId: string
+  name: string
+  address: string | null
+  phone: string | null
+  isActive: boolean
+  createdAt: string
+  _count?: { users: number; sales: number }
+}
+
+export async function fetchBranches(businessId: string): Promise<Branch[]> {
+  const { data } = await api.get('/branches', { params: { businessId } })
+  return data.data
+}
+
+export async function createBranch(payload: {
+  businessId: string
+  name: string
+  address?: string
+  phone?: string
+}): Promise<Branch> {
+  const { data } = await api.post('/branches', payload)
+  return data.data
+}
+
+export async function updateBranch(branchId: string, payload: Partial<{
+  name: string
+  address: string
+  phone: string
+}>): Promise<Branch> {
+  const { data } = await api.patch(`/branches/${branchId}`, payload)
+  return data.data
+}
+
+export async function deactivateBranch(branchId: string): Promise<void> {
+  await api.post(`/branches/${branchId}/deactivate`)
+}
+
+// ─── Logs ─────────────────────────────────────────────────────────────────────
+
 export async function fetchLogs(params: {
   businessId?: string
   deviceId?: string

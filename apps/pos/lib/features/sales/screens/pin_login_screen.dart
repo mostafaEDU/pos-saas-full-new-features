@@ -8,6 +8,7 @@ import '../../../core/network/network_service.dart';
 import '../../../core/sync/sync_service.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../shared/constants/app_constants.dart';
+import 'pin_reset_screen.dart';
 
 class PinLoginScreen extends StatefulWidget {
   const PinLoginScreen({super.key});
@@ -220,7 +221,14 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
                 else
                   _NumPad(onKey: _onKey, onBackspace: _onBackspace, onSubmit: _onSubmit),
 
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const PinResetScreen()),
+                  ),
+                  child: const Text('Forgot PIN? Use reset code',
+                    style: TextStyle(color: AppTheme.primary, fontSize: 12)),
+                ),
                 TextButton(
                   onPressed: () => Navigator.of(context).pushReplacementNamed('/activate'),
                   child: const Text('Activate device / Settings',

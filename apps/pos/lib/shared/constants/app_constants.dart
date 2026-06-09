@@ -35,7 +35,7 @@ class AppConstants {
 
   // ── Database ───────────────────────────────────────────────────────────────
   static const String dbName    = 'pos_local.db';
-  static const int    dbVersion = 1;
+  static const int    dbVersion = 2;
 
   // ── Currency ───────────────────────────────────────────────────────────────
   // AFN — whole numbers only, no decimals

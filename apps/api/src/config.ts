@@ -26,6 +26,19 @@ export const env = {
   SUPER_ADMIN_EMAIL: process.env.SUPER_ADMIN_EMAIL ?? 'admin@yourcompany.com',
   SUPER_ADMIN_PASSWORD: process.env.SUPER_ADMIN_PASSWORD ?? 'changeme',
 
+  // Cloudinary — optional; image upload falls back to local-only on device when unset
+  CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME ?? '',
+  CLOUDINARY_API_KEY:    process.env.CLOUDINARY_API_KEY ?? '',
+  CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET ?? '',
+
+  get cloudinaryEnabled(): boolean {
+    return Boolean(
+      process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET,
+    )
+  },
+
   isDev: (process.env.NODE_ENV ?? 'development') === 'development',
   isProd: process.env.NODE_ENV === 'production',
 }

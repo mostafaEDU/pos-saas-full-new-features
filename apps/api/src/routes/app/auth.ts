@@ -18,6 +18,11 @@ const pinResetSchema = z.object({
   newPin: z.string().min(4).max(6),
 })
 
+const changePinSchema = z.object({
+  currentPin: z.string().min(4).max(6),
+  newPin:     z.string().min(4).max(6),
+})
+
 export async function appAuthRoutes(app: FastifyInstance) {
 
   // POST /app/auth/login — PIN login, returns a session JWT
@@ -206,7 +211,54 @@ export async function appAuthRoutes(app: FastifyInstance) {
       },
     }).catch(() => {})
 
-    return reply.send({ success: true, data: null })
+    return reply.send({ success: true, data: { pinHash: newPinHash } })
+  })
+
+  // POST /app/auth/change-pin — logged-in user changes their own PIN
+  app.post('/auth/change-pin', { preHandler: requireAppAuth }, async (request, reply) => {
+    const body = changePinSchema.safeParse(request.body)
+    if (!body.success) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: body.error.issues[0].message },
+      })
+    }
+
+    const { userId } = request.user as { userId: string }
+
+    const user = await prisma.user.findUnique({
+      where:  { id: userId },
+      select: { id: true, pinHash: true, businessId: true },
+    })
+
+    if (!user) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'User not found.' },
+      })
+    }
+
+    if (!verifyPin(body.data.currentPin, user.pinHash)) {
+      return reply.status(401).send({
+        success: false,
+        error: { code: 'INVALID_PIN', message: 'Current PIN is incorrect.' },
+      })
+    }
+
+    if (body.data.currentPin === body.data.newPin) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'New PIN must be different from current PIN.' },
+      })
+    }
+
+    const newPinHash = hashPin(body.data.newPin)
+    await prisma.user.update({
+      where: { id: userId },
+      data:  { pinHash: newPinHash },
+    })
+
+    return reply.send({ success: true, data: { pinHash: newPinHash } })
   })
 
   // GET /app/auth/me — get current session user info (requires session token)

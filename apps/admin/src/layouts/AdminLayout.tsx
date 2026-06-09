@@ -1,7 +1,7 @@
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Building2, Smartphone,
-  ScrollText, LogOut, ShieldCheck,
+  ScrollText, LogOut, ShieldCheck, Users, MapPin,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useAuthStore } from '../stores/auth.ts'
@@ -9,6 +9,8 @@ import { useAuthStore } from '../stores/auth.ts'
 const NAV = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/businesses',  icon: Building2,      label: 'Businesses' },
+  { to: '/users',       icon: Users,          label: 'Users' },
+  { to: '/branches',    icon: MapPin,         label: 'Branches' },
   { to: '/devices',     icon: Smartphone,     label: 'Devices' },
   { to: '/logs',        icon: ScrollText,     label: 'Logs' },
 ]

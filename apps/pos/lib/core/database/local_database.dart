@@ -48,7 +48,10 @@ class LocalDatabase {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    // Future migrations go here
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE products ADD COLUMN image_url TEXT');
+      await db.execute('ALTER TABLE products ADD COLUMN image_local_path TEXT');
+    }
     debugPrint('[DB] Upgraded from $oldVersion to $newVersion');
   }
 
@@ -111,6 +114,8 @@ class LocalDatabase {
       supplier_id  TEXT,
       name         TEXT NOT NULL,
       barcode      TEXT,
+      image_url        TEXT,
+      image_local_path TEXT,
       shelf_price  INTEGER NOT NULL, -- AFN whole integer
       cost_price   INTEGER,
       stock_qty    INTEGER NOT NULL DEFAULT 0,

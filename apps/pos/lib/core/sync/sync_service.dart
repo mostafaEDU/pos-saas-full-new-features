@@ -4,6 +4,7 @@ import '../database/local_database.dart';
 import '../database/app_logger.dart';
 import '../auth/secure_storage_service.dart';
 import '../network/network_service.dart';
+import '../../features/inventory/services/product_image_service.dart';
 
 enum SyncResult { success, failed, skipped }
 
@@ -54,8 +55,17 @@ class SyncService {
           deliveries.length + shiftSessions.length;
 
       if (totalPending == 0 && logs.isEmpty) {
-        debugPrint('[Sync] Nothing to sync');
-        // Still refresh license token
+        debugPrint('[Sync] Nothing to upload — refreshing catalog');
+        try {
+          final response = await _net.dio.post('/app/sync', data: {
+            'devicePublicId': devicePublicId,
+            'hardwareId':     hardwareId,
+          });
+          final catalog = response.data['data']['catalog'] as Map<String, dynamic>?;
+          if (catalog != null) await _applyCatalogUpdates(catalog);
+        } catch (e) {
+          debugPrint('[Sync] Catalog refresh failed: $e');
+        }
         await _refreshLicenseToken(devicePublicId, hardwareId);
         await _storage.setLastSyncAt(DateTime.now());
         return SyncResult.success;
@@ -86,6 +96,10 @@ class SyncService {
 
       if (response.statusCode == 200) {
         final now = DateTime.now().millisecondsSinceEpoch;
+        final catalog = response.data['data']['catalog'] as Map<String, dynamic>?;
+        if (catalog != null) {
+          await _applyCatalogUpdates(catalog);
+        }
 
         // ── Mark all records as synced ────────────────────────────────────
         await _markSynced('sales',
@@ -242,9 +256,76 @@ class SyncService {
       'lowStockAt': r['low_stock_at'],
       'categoryId': r['category_id'],
       'supplierId': r['supplier_id'],
+      'imageUrl':   r['image_url'],
       'isActive':   r['is_active'] == 1,
       'createdAt':  _epochToIso(r['created_at'] as int),
     }).toList();
+  }
+
+  Future<void> _applyCatalogUpdates(Map<String, dynamic> catalog) async {
+    final businessId = (await _storage.getBusinessId()) ?? '';
+    final now        = DateTime.now().millisecondsSinceEpoch;
+
+    final users = catalog['users'] as List<dynamic>? ?? [];
+    for (final u in users) {
+      final user = u as Map<String, dynamic>;
+      final existing = await _db.query('users', where: 'id = ?', whereArgs: [user['id']]);
+      if (existing.isEmpty) {
+        await _db.insert('users', {
+          'id':          user['id'],
+          'business_id': businessId,
+          'branch_id':   user['branchId'],
+          'name':        user['name'],
+          'role':        user['role'],
+          'pin_hash':    user['pinHash'],
+          'is_active':   user['isActive'] == true ? 1 : 0,
+          'created_at':  now,
+          'updated_at':  now,
+          'sync_status': 'synced',
+        });
+      } else {
+        await _db.update('users', {
+          'name':        user['name'],
+          'role':        user['role'],
+          'pin_hash':    user['pinHash'],
+          'branch_id':   user['branchId'],
+          'is_active':   user['isActive'] == true ? 1 : 0,
+          'updated_at':  now,
+          'sync_status': 'synced',
+        }, where: 'id = ?', whereArgs: [user['id']]);
+      }
+    }
+
+    final products = catalog['products'] as List<dynamic>? ?? [];
+    for (final p in products) {
+      final prod = p as Map<String, dynamic>;
+      final imageUrl = prod['imageUrl'] as String?;
+      final existing = await _db.query('products', where: 'id = ?', whereArgs: [prod['id']]);
+      if (existing.isEmpty) continue;
+
+      await _db.update('products', {
+        'name':         prod['name'],
+        'barcode':      prod['barcode'],
+        'shelf_price':  prod['shelfPrice'],
+        'cost_price':   prod['costPrice'],
+        'stock_qty':    prod['stockQty'],
+        'low_stock_at': prod['lowStockAt'],
+        'category_id':  prod['categoryId'],
+        'supplier_id':  prod['supplierId'],
+        if (imageUrl != null) 'image_url': imageUrl,
+        'is_active':    prod['isActive'] == true ? 1 : 0,
+        'updated_at':   now,
+      }, where: 'id = ?', whereArgs: [prod['id']]);
+
+      if (imageUrl != null && imageUrl.isNotEmpty) {
+        final localPath = existing.first['image_local_path'] as String?;
+        if (localPath == null || localPath.isEmpty) {
+          await ProductImageService.instance.downloadCloudImage(
+            prod['id'] as String, imageUrl,
+          );
+        }
+      }
+    }
   }
 
   Future<List<Map<String, dynamic>>> _getPendingDeliveries() async {

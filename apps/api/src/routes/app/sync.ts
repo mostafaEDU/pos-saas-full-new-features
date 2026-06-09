@@ -73,6 +73,7 @@ const productSchema = z.object({
   lowStockAt: z.number().int().nonnegative().optional(),
   categoryId: z.string().uuid().optional(),
   supplierId: z.string().uuid().optional(),
+  imageUrl:   z.string().url().optional().nullable(),
   isActive:   z.boolean().default(true),
   createdAt:  z.string().datetime(),
 })
@@ -201,6 +202,7 @@ export async function syncRoutes(app: FastifyInstance) {
             lowStockAt: product.lowStockAt,
             categoryId: product.categoryId,
             supplierId: product.supplierId,
+            imageUrl:   product.imageUrl ?? undefined,
             isActive:   product.isActive,
             updatedAt:  new Date(),
           },
@@ -221,6 +223,7 @@ export async function syncRoutes(app: FastifyInstance) {
           lowStockAt: product.lowStockAt,
           categoryId: product.categoryId,
           supplierId: product.supplierId,
+          imageUrl:   product.imageUrl ?? undefined,
           isActive:   product.isActive,
           createdAt:  new Date(product.createdAt),
           updatedAt:  new Date(product.createdAt),
@@ -415,9 +418,37 @@ export async function syncRoutes(app: FastifyInstance) {
       data:  { lastSeenAt: new Date() },
     })
 
+    // Push catalog updates so devices pick up admin PIN resets and cloud images
+    const [updatedUsers, productCatalog] = await Promise.all([
+      prisma.user.findMany({
+        where:   { businessId, isActive: true },
+        select:  {
+          id: true, name: true, role: true,
+          pinHash: true, branchId: true, isActive: true,
+        },
+      }),
+      prisma.product.findMany({
+        where:  { businessId, isActive: true },
+        select: {
+          id: true, name: true, barcode: true,
+          shelfPrice: true, costPrice: true,
+          stockQty: true, lowStockAt: true,
+          categoryId: true, supplierId: true,
+          imageUrl: true, isActive: true,
+        },
+      }),
+    ])
+
     return reply.send({
       success: true,
-      data: { results, syncedAt: new Date().toISOString() },
+      data: {
+        results,
+        syncedAt: new Date().toISOString(),
+        catalog: {
+          users:    updatedUsers,
+          products: productCatalog,
+        },
+      },
     })
   })
 }

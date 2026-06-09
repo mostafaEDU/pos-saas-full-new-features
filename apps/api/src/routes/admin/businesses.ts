@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { prisma } from '../../plugins/db.js'
 import { addAdminHook } from '../../middleware/auth.js'
 import { generateId, nextBusinessPublicId } from '../../utils/ids.js'
+import { hashPin } from '../../utils/pinHash.js'
+import { generateRandomPin } from '../../utils/pinGenerator.js'
 import { Plan } from '@pos-saas/types'
 
 const createBusinessSchema = z.object({
@@ -76,8 +78,9 @@ export async function businessRoutes(app: FastifyInstance) {
       })
     }
 
-    const publicId = await nextBusinessPublicId()
+    const publicId        = await nextBusinessPublicId()
     const licensePublicId = generateId('LIC')
+    const managerPin      = generateRandomPin()
 
     const business = await prisma.$transaction(async (tx: any) => {
       const biz = await tx.business.create({
@@ -100,11 +103,20 @@ export async function businessRoutes(app: FastifyInstance) {
         },
       })
 
-      // Create the default branch
-      await tx.branch.create({
+      const branch = await tx.branch.create({
         data: {
           businessId: biz.id,
           name: 'Main Branch',
+        },
+      })
+
+      await tx.user.create({
+        data: {
+          businessId: biz.id,
+          branchId:   branch.id,
+          name:       `${body.data.contactName} (Manager)`,
+          role:       'MANAGER',
+          pinHash:    hashPin(managerPin),
         },
       })
 
@@ -116,7 +128,17 @@ export async function businessRoutes(app: FastifyInstance) {
       include: { license: true, branches: true },
     })
 
-    return reply.status(201).send({ success: true, data: result })
+    return reply.status(201).send({
+      success: true,
+      data: {
+        ...result,
+        initialCredentials: {
+          licenseKey: licensePublicId,
+          managerPin,
+          note: 'Save these credentials now — the manager PIN is shown only once.',
+        },
+      },
+    })
   })
 
   // PATCH /admin/businesses/:id

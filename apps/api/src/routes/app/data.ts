@@ -79,7 +79,7 @@ export async function appDataRoutes(app: FastifyInstance) {
         shelfPrice: true, costPrice: true,
         stockQty: true, lowStockAt: true,
         categoryId: true, supplierId: true,
-        expiryDate: true, isActive: true,
+        expiryDate: true, imageUrl: true, isActive: true,
       },
       orderBy: { name: 'asc' },
     })

@@ -21,6 +21,7 @@ import { appAuthRoutes }          from './routes/app/auth.js'
 import { licenseActivationRoutes } from './routes/app/license.js'
 import { appDataRoutes }          from './routes/app/data.js'
 import { syncRoutes }             from './routes/app/sync.js'
+import { uploadRoutes }           from './routes/app/upload.js'
 
 export async function buildServer() {
   const app = Fastify({
@@ -82,6 +83,7 @@ export async function buildServer() {
     await posApp.register(licenseActivationRoutes) // POST /app/license/activate|refresh
     await posApp.register(appDataRoutes)           // GET  /app/branches|data/*
     await posApp.register(syncRoutes)              // POST /app/sync
+    await posApp.register(uploadRoutes)            // POST /app/upload/*
   }, { prefix: '/app' })
 
   // ── Global error handler ──────────────────────────────────────────────────

@@ -1,8 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../shared/theme/app_theme.dart';
+import '../../../shared/widgets/product_thumbnail.dart';
 import '../../../features/sales/screens/pin_login_screen.dart';
 import '../services/inventory_service.dart';
+import '../services/product_image_service.dart';
 
 class InventoryScreen extends StatefulWidget {
   const InventoryScreen({super.key});
@@ -700,11 +705,23 @@ class _ProductTable extends StatelessWidget {
                 children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(p.name,
-                          style: AppText.body.copyWith(fontWeight: FontWeight.w500)),
-                      if (p.barcode != null)
-                        Text(p.barcode!, style: AppText.small.copyWith(fontFamily: 'monospace')),
+                    child: Row(children: [
+                      ProductThumbnail(
+                        imageLocalPath: p.imageLocalPath,
+                        imageUrl:       p.imageUrl,
+                        name:           p.name,
+                        size:           36,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(p.name,
+                              style: AppText.body.copyWith(fontWeight: FontWeight.w500)),
+                          if (p.barcode != null)
+                            Text(p.barcode!, style: AppText.small.copyWith(fontFamily: 'monospace')),
+                        ],
+                      )),
                     ]),
                   ),
                   _Cell(p.categoryName ?? '—'),
@@ -801,6 +818,8 @@ class _AddProductDialogState extends State<_AddProductDialog> {
   String? _categoryId;
   String? _supplierId;
   bool _saving = false;
+  XFile? _pickedImage;
+  final _picker = ImagePicker();
 
   @override
   void dispose() {
@@ -810,11 +829,21 @@ class _AddProductDialogState extends State<_AddProductDialog> {
     super.dispose();
   }
 
+  Future<void> _pickImage() async {
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 800,
+      maxHeight: 800,
+      imageQuality: 85,
+    );
+    if (picked != null) setState(() => _pickedImage = picked);
+  }
+
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
-      await InventoryService.instance.createProduct(
+      final productId = await InventoryService.instance.createProduct(
         name:       _nameCtrl.text.trim(),
         barcode:    _barcodeCtrl.text.trim().isEmpty ? null : _barcodeCtrl.text.trim(),
         shelfPrice: int.parse(_priceCtrl.text.trim()),
@@ -824,6 +853,10 @@ class _AddProductDialogState extends State<_AddProductDialog> {
         categoryId: _categoryId,
         supplierId: _supplierId,
       );
+      if (_pickedImage != null) {
+        final bytes = await _pickedImage!.readAsBytes();
+        await ProductImageService.instance.attachBytes(productId, bytes);
+      }
       widget.onSaved();
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -850,6 +883,27 @@ class _AddProductDialogState extends State<_AddProductDialog> {
               children: [
                 const Text('Add new product', style: AppText.h3),
                 const SizedBox(height: 20),
+                Row(children: [
+                  if (_pickedImage != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.file(
+                        File(_pickedImage!.path),
+                        width: 56,
+                        height: 56,
+                        fit: BoxFit.cover,
+                      ),
+                    )
+                  else
+                    const ProductThumbnail(name: '?', size: 56),
+                  const SizedBox(width: 12),
+                  OutlinedButton.icon(
+                    onPressed: _pickImage,
+                    icon: const Icon(Icons.image_outlined, size: 18),
+                    label: Text(_pickedImage == null ? 'Add photo' : 'Change photo'),
+                  ),
+                ]),
+                const SizedBox(height: 16),
                 Row(children: [
                   Expanded(child: TextFormField(
                     controller: _nameCtrl,

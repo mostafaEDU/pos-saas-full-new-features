@@ -22,6 +22,11 @@ export function BusinessesPage() {
   const [page, setPage]         = useState(1)
   const [search, setSearch]     = useState('')
   const [showCreate, setCreate] = useState(false)
+  const [credentials, setCredentials] = useState<{
+    licenseKey: string
+    managerPin: string
+    businessName: string
+  } | null>(null)
 
   const { data, isLoading } = useQuery({
     queryKey: ['businesses', { page, search }],
@@ -30,10 +35,19 @@ export function BusinessesPage() {
 
   const createMutation = useMutation({
     mutationFn: createBusiness,
-    onSuccess: () => {
-      toast.success('Business created successfully')
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ['businesses'] })
       setCreate(false)
+      const creds = (result as { initialCredentials?: { licenseKey: string; managerPin: string } }).initialCredentials
+      if (creds) {
+        setCredentials({
+          licenseKey: creds.licenseKey,
+          managerPin: creds.managerPin,
+          businessName: result.name,
+        })
+      } else {
+        toast.success('Business created successfully')
+      }
     },
     onError: (err) => toast.error(getErrorMessage(err)),
   })
@@ -114,6 +128,28 @@ export function BusinessesPage() {
         onSubmit={(payload) => createMutation.mutate(payload)}
         isLoading={createMutation.isPending}
       />
+
+      {credentials && (
+        <Modal open title="Save these credentials" onClose={() => setCredentials(null)} width="sm">
+          <p className="text-sm text-gray-500 mb-4">
+            <strong>{credentials.businessName}</strong> was created. Save the license key and manager PIN now —
+            the PIN is shown only once.
+          </p>
+          <div className="space-y-3 bg-gray-50 rounded-lg p-4 text-sm">
+            <div>
+              <p className="text-gray-500 text-xs uppercase tracking-wide">License key</p>
+              <p className="font-mono font-semibold text-gray-900">{credentials.licenseKey}</p>
+            </div>
+            <div>
+              <p className="text-gray-500 text-xs uppercase tracking-wide">Manager PIN</p>
+              <p className="font-mono font-semibold text-brand-700 text-xl tracking-widest">{credentials.managerPin}</p>
+            </div>
+          </div>
+          <button className="btn-primary w-full mt-4" onClick={() => setCredentials(null)}>
+            I&apos;ve saved these
+          </button>
+        </Modal>
+      )}
     </PageShell>
   )
 }
