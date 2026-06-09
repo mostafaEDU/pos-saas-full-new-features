@@ -133,6 +133,8 @@ model Business {
   promotions  Promotion[]
   auditLogs   AuditLog[]
   appLogs     AppLog[]
+  inventoryMovements InventoryMovement[]
+  sales       Sale[]
 
   @@map("businesses")
 }
